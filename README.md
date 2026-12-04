@@ -1,12 +1,22 @@
 # Statistics of michalsiman/aprs-kiss-app
 
-Updated 2026-12-03 by `.github/workflows/stats.yml`. Raw data: the CSV files on this branch.
+Updated 2026-12-04 by `.github/workflows/stats.yml`. Raw data: the CSV files on this branch.
 
-## Release downloads (1962 in total)
+## Release downloads (2138 in total)
 
 | Release | Downloads |
 |---|---:|
-| v1.19.9-beta | 8 |
+| v2.0.0 | 35 |
+| v1.19.18-beta | 4 |
+| v1.19.17-beta | 2 |
+| v1.19.16-beta | 2 |
+| v1.19.15-beta | 15 |
+| v1.19.14-beta | 13 |
+| v1.19.13-beta | 11 |
+| v1.19.12-beta | 11 |
+| v1.19.11-beta | 14 |
+| v1.19.10-beta | 11 |
+| v1.19.9-beta | 20 |
 | v1.19.8-beta | 12 |
 | v1.19.7-beta | 11 |
 | v1.19.6-beta | 7 |
@@ -15,7 +25,7 @@ Updated 2026-12-03 by `.github/workflows/stats.yml`. Raw data: the CSV files on 
 | v1.19.3-beta | 11 |
 | v1.19.2-beta | 11 |
 | v1.19.1-beta | 11 |
-| v1.19.0 | 129 |
+| v1.19.0 | 175 |
 | v1.18.3-beta | 2 |
 | v1.18.2-beta | 11 |
 | v1.18.1-beta | 2 |
