@@ -203,6 +203,10 @@ class Config:
     bbs_enabled: bool = False  # run the BBS server (its own SSID, below)
     bbs_ssid: int = 1  # the BBS answers on your callsign with this SSID
     bbs_list: str = ""  # saved BBSes and nodes for the terminal: JSON [{"call": ..., "path": ...}]
+    radiopost_gateway: bool = False  # answer RadioPost calls as a gateway (its own SSID, below; needs the Internet)
+    radiopost_gateway_ssid: int = 10
+    radiopost_gateways: str = ""  # RadioPost gateways to call: JSON [{"call": ..., "path": ...}], the last used first
+    radiopost_pick_up: str = "all"  # on a call: "all" waiting mail, or "auto" (only what comes unasked, small)
     check_updates: bool = True
     update_beta: bool = False  # also offer beta versions (pre-releases on GitHub): for testers  # ask GitHub once a day whether a newer version is out
     seen_version: str = ""  # the version whose changes were last shown (after an update: what is new)

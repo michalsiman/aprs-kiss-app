@@ -10,7 +10,7 @@ import json
 import unittest
 from pathlib import Path
 
-from aprs_kiss_core.radiopost import cbor, client, crypto, ed25519, gateway, identity, message, pdu
+from aprs_kiss_core.radiopost import api, cbor, client, crypto, dns, ed25519, gateway, identity, message, pdu
 
 VECTORS = Path(__file__).parent / "radiopost_vectors"
 
@@ -165,6 +165,79 @@ class PduTest(unittest.TestCase):
         self.assertEqual(len(r.feed(frames[3:])), 2)
 
 
+class DnsTest(unittest.TestCase):
+    def test_records(self):
+        v = load("dns.json")
+        for r in v["records"]:
+            self.assertEqual(dns.parse_record(r["txt"]) is not None, r["result"] is not None, r["what"])
+        for r in v["record_sets"]:
+            self.assertEqual(dns.api_url(r["txts"]), r["api"], r["what"])
+
+    def test_answer_parsing(self):
+        q = dns._query("_radiopost.example.org", 7)
+        txt = b"v=RP1; t=api; url=https://po.example.org/rp/v1"
+        answer = (bytes.fromhex("0007818000010001 00000000".replace(" ", "")) + q[12:]
+                  + b"\xc0\x0c" + bytes.fromhex("00100001 0000012c".replace(" ", ""))
+                  + (len(txt) + 1).to_bytes(2, "big") + bytes([len(txt)]) + txt)
+        self.assertEqual(dns._answers(answer, 7), ([txt.decode()], False))
+
+
+class ApiSigningTest(unittest.TestCase):
+    """The bytes a client and a gateway sign for the post office API (RP-5 §3, §6)."""
+
+    def test_vectors(self):
+        v = load("api.json")
+        sent = []
+
+        class Answer:
+            def __init__(self, body):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return self.body
+
+        def opener(answers):
+            def open_(req, timeout):
+                sent.append(json.loads(req.data) if req.data else None)
+                return Answer(json.dumps(answers.pop(0)).encode())
+            return open_
+
+        login = v["login"]
+        po = api.PostOffice(login["base_url"], opener=opener([
+            {"nonce": crypto.b64url(bytes.fromhex(login["nonce_hex"])), "expires": 1},
+            {"token": "tok_x", "expires": 9e9}]))
+        po.login(bytes.fromhex(login["credential_hex"]), seed(login["device"]))
+        self.assertEqual(crypto.unb64url(sent[-1]["signature"]).hex(), login["signature_hex"])
+        self.assertEqual(po.token, "tok_x")
+
+        e = v["enroll"]
+        po = api.PostOffice(e["base_url"], opener=opener([{"credential": crypto.b64url(b"c")}]))
+        self.assertEqual(po.enroll(e["address"], e["operator"], e["code"], seed(e["device"])), b"c")
+        self.assertEqual(crypto.unb64url(sent[-1]["signature"]).hex(), e["signature_hex"])
+        self.assertEqual(crypto.unb64url(sent[-1]["device"]).hex(), e["device_public_hex"])
+
+        r = v["register_gateway"]
+        po = api.PostOffice(r["base_url"], opener=opener([{"credential": crypto.b64url(b"g")}]))
+        po.register_gateway({"callsign": r["callsign"]}, seed(r["device"]))
+        self.assertEqual(crypto.unb64url(sent[-1]["signature"]).hex(), r["signature_hex"])
+
+        ap = v["apply"]
+        po = api.PostOffice(ap["base_url"], opener=opener([{"application": "ap_1", "status": "pending"}]))
+        po.apply(ap["address"], ap["operator"], "Name", "contact@example.org", seed(ap["device"]))
+        self.assertEqual(crypto.unb64url(sent[-1]["signature"]).hex(), ap["signature_hex"])
+
+    def test_problem(self):
+        err = api._problem(422, json.dumps({"code": 4, "name": "credential-expired"}).encode())
+        self.assertEqual(err.code, "credential-expired")
+        self.assertEqual(api._problem(429, b"<html>").code, "busy")
+
+
 def session01():
     s = load("session-01.json")
     ctx = s["context"]
@@ -311,3 +384,60 @@ class SessionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OverAx25Test(unittest.TestCase):
+    """A client station calls a gateway station over a simulated AX.25 channel; the post office is a fake."""
+
+    def test_call(self):
+        import tempfile
+        from unittest import mock
+
+        from aprs_kiss_core import session as session_mod
+        from aprs_kiss_core.ax25 import Address, Frame
+        from aprs_kiss_core.radiopost import service, store
+
+        _s, ctx, account, outbox = session01()
+        po = FakePostOffice(ctx)
+
+        async def run(tmp):
+            stations = {}
+
+            def sender(me):
+                async def send(raw):
+                    frame = Frame.decode(raw)
+                    other = stations["gw"] if me == "client" else stations["client"]
+                    await asyncio.sleep(0.01)
+                    if me == "client":
+                        other.handle_gateway_frame(frame, [], True)
+                    else:
+                        other.handle_call_frame(frame)
+                return send
+
+            c = service.RadioPost(Path(tmp) / "c", Address.parse("N0CALL"), sender("client"))
+            g = service.RadioPost(Path(tmp) / "g", Address.parse("N1CALL"), sender("gw"))
+            stations.update(client=c, gw=g)
+            g.start_gateway(Address.parse("N1CALL-10"), backend=po)
+            a = store.AccountFile(account.address, account.operator, account.seed.hex(), account.credential.hex())
+            c.mailbox.save_account(a)
+            for o in outbox:
+                c.mailbox.compose(message.decode_canonical(o.air[1:]))
+            c.start_call("N1CALL-10", [])
+            for _ in range(400):
+                await asyncio.sleep(0.05)
+                if c.call.state == "done" and not g.gateway_links:
+                    break
+            return c, g
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(session_mod, "T2", 0.02):
+            c, g = asyncio.run(run(tmp))
+            self.assertEqual(c.call.state, "done", c.log)
+            self.assertEqual(c.last_result["received"], 3, c.log)
+            self.assertEqual(c.last_result["sent"], 2)
+            self.assertFalse(c.last_result["error"], c.log)
+            self.assertEqual(len(c.mailbox.list("inbox")), 3)
+            self.assertEqual(c.mailbox.list("outbox"), [])
+            self.assertEqual(c.mailbox.account().cursor, 421)
+            self.assertEqual(sorted(po.picked), [419, 420, 421])
+            self.assertEqual(len(po.handed), 2)
+            self.assertTrue(po.closed)

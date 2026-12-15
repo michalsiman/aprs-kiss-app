@@ -54,6 +54,7 @@ from .config import MIN_BEACON_MINUTES, VERSION, VERSION_LABEL, Config, data_dir
 from .connection import KissConnection, TncSettings
 from .parser import parse
 from .services import SERVICES
+from .radiopost.service import RadioPost
 from .session import CONNECT_ATTEMPTS, CONNECTED, CONNECTING, DISCONNECTED, Session
 from .station import VIA as STATION_VIA
 from . import telemetry
@@ -229,6 +230,7 @@ class Engine:
         self.bbs_error = ""
         self.bbs_sessions: dict[str, Session] = {}
         self._busy: dict[str, Session] = {}
+        self.radiopost: RadioPost | None = None
         self.packet_heard: dict[str, dict[str, Any]] = {}  # stations heard on packet (not APRS): MHEARD
         self._log_failed = False  # "all BBS lines are busy" links, each saying so and parting
         self.gps: GpsReader | GpsdReader | PushedGps | None = None
@@ -330,6 +332,7 @@ class Engine:
             self.kiss_server = kissserver.KissServer(conf.kiss_server, int(conf.kiss_server_port),
                                                      self._kiss_transmit, self._on_update)
         self._build_bbs()
+        self._build_radiopost()
         self._build_gps()
         self.takgate: takgate.TakGateway | None = None
         if (conf.tak_net_out or conf.tak_net_in) and not self.bbs_mode and not self.kiss_mode:
@@ -703,6 +706,41 @@ class Engine:
         except (BbsConfigError, ValueError, OSError) as err:
             self.bbs_error = str(err)
             _LOGGER.warning("BBS server not started: %s", err)
+
+    # ─── RadioPost (email by radio, over AX.25 connected mode) ─────────────────
+
+    def _build_radiopost(self) -> None:
+        conf = self.config
+        rp = getattr(self, "radiopost", None)
+        if rp is None:
+            rp = self.radiopost = RadioPost((self._folder or data_dir()) / "radiopost", self.me, self.send_frame,
+                                            self._emit)
+        rp.me = self.me
+        rp.stop_gateway()
+        rp.gateway_error = ""
+        if not (conf.radiopost_gateway and conf.configured):
+            return
+        if self.exclusive_mode:
+            rp.gateway_error = "Off while an exclusive mode (BBS SERVER, TAK, KISS server) is on"
+            return
+        call = Address(self.me.call, int(conf.radiopost_gateway_ssid))
+        if call == self.me or call == self.bbs_call:
+            rp.gateway_error = f"The gateway needs an SSID of its own ({call})"
+            return
+        rp.start_gateway(call)
+
+    def radiopost_call(self, gateway: str, path: str = "") -> None:
+        """Call a RadioPost gateway over packet: send the outbox, pick up the mail waiting."""
+        self._not_in_bbs_mode()
+        if not self.station.tx_enabled:
+            raise TransmitRefused("Transmitting is switched off")
+        if not self.connection.connected:
+            raise ConnectionError("The TNC is not connected")
+        paths = [Address.parse(p) for p in Config(path=path).paths()]
+        self.radiopost.start_call(gateway, paths, pick_up=self.config.radiopost_pick_up or "all")
+
+    def radiopost_hang_up(self) -> None:
+        self.radiopost.hang_up()
 
     def bbs_reload(self) -> None:
         """Read bbs.toml again without dropping the connected users."""
@@ -1147,6 +1185,14 @@ class Engine:
             self._chat_frame(frame)
             self.station.handle_frame(raw)
             return
+        rp = self.radiopost
+        if rp is not None and not frame.is_ui:
+            if rp.gateway_call is not None and frame.destination == rp.gateway_call:
+                rp.handle_gateway_frame(frame, [Address(d.call, d.ssid) for d in reversed(frame.path)],
+                                        self.station.tx_enabled)
+                return
+            if rp.handle_call_frame(frame):
+                return
         if frame.destination != self.me:
             return
         key = str(frame.source)

@@ -196,6 +196,11 @@ class Session:
             self._queue.append(data[i:i + PACLEN])
         self._pump()
 
+    @property
+    def drained(self) -> bool:
+        """Everything queued was sent and acknowledged."""
+        return not self._queue and not self._unacked
+
     def send_bytes(self, data: bytes) -> None:
         """Queue data as it is (a file transfer)."""
         if self.state != CONNECTED:
