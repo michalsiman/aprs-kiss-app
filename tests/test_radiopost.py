@@ -441,3 +441,39 @@ class OverAx25Test(unittest.TestCase):
             self.assertEqual(sorted(po.picked), [419, 420, 421])
             self.assertEqual(len(po.handed), 2)
             self.assertTrue(po.closed)
+
+
+class EngineRoutingTest(unittest.IsolatedAsyncioTestCase):
+    """The station engine passes frames for the gateway's SSID to RadioPost, and the gateway answers."""
+
+    async def test_gateway_ssid(self):
+        import tempfile
+
+        from aprs_kiss_core.ax25 import PF, U_SABM, U_UA, Address, Frame
+        from aprs_kiss_core.config import Config
+        from aprs_kiss_core.engine import Engine, TransmitRefused
+
+        _s, ctx, _a, _o = session01()
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = Config(callsign="OK1SIM-7", host="127.0.0.1", port=9, radiopost_gateway=True).validate()
+            engine = Engine(conf, Path(tmp))
+            sent = []
+
+            async def send_frame(raw):
+                sent.append(Frame.decode(raw))
+
+            engine.send_frame = send_frame
+            engine.radiopost.send_frame = send_frame
+            self.assertEqual(engine.exclusive_mode, "radiopost")  # like BBS SERVER: nothing else runs
+            self.assertFalse(engine.accept_incoming)
+            with self.assertRaises(TransmitRefused):
+                engine.connect("N0CALL")
+            self.assertIn("not registered", engine.radiopost.gateway_error)  # no gateway.json yet
+            engine.radiopost.start_gateway(Address.parse("OK1SIM-10"), backend=FakePostOffice(ctx))
+            engine.set_tx(True)
+            sabm = Frame(Address.parse("OK1SIM-10"), Address.parse("N0CALL"), [], b"", U_SABM | PF, None, True)
+            engine._on_frame(sabm.encode())
+            await asyncio.sleep(0.1)
+            self.assertIn("N0CALL", engine.radiopost.gateway_links)
+            self.assertTrue(any(f.control & ~PF == U_UA and f.source == Address.parse("OK1SIM-10") for f in sent))
+            engine.radiopost.stop_gateway()

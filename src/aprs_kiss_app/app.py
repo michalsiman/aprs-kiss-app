@@ -57,18 +57,20 @@ from .views.terminal import TerminalView
 from .views.thursday import ThursdayView
 from .views.ota import OtaView
 from .views.winlink import WinlinkView
+from .views.radiopost import RadioPostView
 
 _LOGGER = logging.getLogger(__name__)
 
-VIEWS = [MapView, MessagesView, BulletinsView, WeatherAlertsView, ThursdayView, OtaView, StationsView, TerminalView, ChatView, MesnetView, FilesView, WinlinkView, MonitorView, BbsView,
+VIEWS = [MapView, MessagesView, BulletinsView, WeatherAlertsView, ThursdayView, OtaView, StationsView, TerminalView, ChatView, MesnetView, FilesView, WinlinkView, RadioPostView, MonitorView, BbsView,
          TakView, SettingsView]
 # With BBS SERVER on the app is only the BBS; the monitor stays to see what the radio hears.
 BBS_VIEWS = [BbsView, MonitorView, SettingsView]
 TAK_VIEWS = [TakView, MonitorView, SettingsView]
+RADIOPOST_VIEWS = [RadioPostView, MonitorView, SettingsView]  # the RadioPost gateway, like BBS SERVER
 KISS_VIEWS = [KissView, SettingsView]  # the network KISS TNC server alone: nothing else works
 # The menu in sections: APRS, packet radio, then the settings (a heading each on a phone, a gap on a computer).
 SECTIONS = {"map": "aprs", "messages": "aprs", "bulletins": "aprs", "wxalerts": "aprs", "thursday": "aprs", "ota": "aprs", "stations": "aprs",
-            "terminal": "packet", "chat": "packet", "mesnet": "packet", "files": "packet", "winlink": "packet", "monitor": "packet", "bbs": "packet",
+            "terminal": "packet", "chat": "packet", "mesnet": "packet", "files": "packet", "winlink": "packet", "radiopost": "packet", "monitor": "packet", "bbs": "packet",
             "tak": "packet", "kiss": "packet", "settings": "app"}
 # APRS screens used now and then: under "More" in the menu, with two dialogs (who hears me, our objects)
 MORE_KEYS = ("bulletins", "wxalerts", "thursday", "ota")
@@ -392,19 +394,21 @@ class App:
                             # the EMERGENCY chip in the top bar (not another profile's Mic-E status)
                             or (config.mic_e_status == "emergency") != (self.engine.config.mic_e_status == "emergency"))
         old = self.engine.config
-        mode_changed = ((config.bbs_enabled, config.tak_enabled, config.kiss_server == "full")
-                        != (old.bbs_enabled, old.tak_enabled, old.kiss_server == "full"))
+        mode_changed = ((config.bbs_enabled, config.tak_enabled, config.kiss_server == "full", config.radiopost_gateway)
+                        != (old.bbs_enabled, old.tak_enabled, old.kiss_server == "full", old.radiopost_gateway))
+        radiopost_menu = config.radiopost_enabled != old.radiopost_enabled  # the RadioPost screen in the menu
         t0 = time.monotonic()
         await self._save_config(config)
         await self.engine.reconfigure(config)
         self.phone_gps.sync()
         await self.apply_screen()
         t1 = time.monotonic()
-        if language_changed or mode_changed:
+        if language_changed or mode_changed or radiopost_menu:
             self.build()
             # stay in the section whose switch was turned (on or off)
             target = (("kiss" if config.kiss_server == "full" else "map") if (config.kiss_server == "full") != (
-                old.kiss_server == "full") else "tak" if config.tak_enabled != old.tak_enabled else "bbs") \
+                old.kiss_server == "full") else "tak" if config.tak_enabled != old.tak_enabled
+                else "radiopost" if config.radiopost_gateway != old.radiopost_gateway else "bbs") \
                 if mode_changed else "settings"
             self.select(target if self.has_view(target) else "settings")
         self.toast(self.t("saved"))
@@ -852,11 +856,14 @@ class App:
         # a new session after Android restarted the screen part: back on the screen the user had open
         key = self.current_key if self.views else (_LAST_SCREEN[0] if self.mobile and _LAST_SCREEN else "map")
         mode = self.engine.exclusive_mode
-        classes = KISS_VIEWS if mode == "kiss" else BBS_VIEWS if mode == "bbs" else TAK_VIEWS if mode == "tak" else VIEWS
+        classes = (KISS_VIEWS if mode == "kiss" else BBS_VIEWS if mode == "bbs" else TAK_VIEWS if mode == "tak"
+                   else RADIOPOST_VIEWS if mode == "radiopost" else VIEWS)
         if self.mobile:  # BBS SERVER is for computers only
             classes = [c for c in classes if c is not BbsView]
         if not self.engine.config.winlink_telnet:  # hidden until the Winlink servers let the app in
             classes = [c for c in classes if c is not WinlinkView]
+        if not self.engine.config.radiopost_enabled and mode != "radiopost":
+            classes = [c for c in classes if c is not RadioPostView]
         self.views = [cls(self) for cls in classes]
         self.menu_views = [v for v in self.views if v.in_menu]  # the screens in the menu (rail, drawer)
         if key not in {v.key for v in self.views}:

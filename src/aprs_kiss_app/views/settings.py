@@ -465,6 +465,7 @@ class SettingsView(View):
         self.tracked = ft.TextField(label=t("tracked"), value=c.tracked_callsigns, width=420,
                                     capitalization=ft.TextCapitalization.CHARACTERS)
         self.incoming = ft.Checkbox(label=t("incoming"), value=c.accept_incoming)
+        self.radiopost_show = ft.Checkbox(label=t("radiopost_show"), value=c.radiopost_enabled)
         # alerts about the highlighted callsigns, and answering others' queries
         self.watch_on_air = ft.Checkbox(label=t("watch_on_air"), value=c.watch_on_air)
         self.watch_near = ft.Dropdown(label=t("watch_near"), value=str(c.watch_near_km), width=260, dense=True,
@@ -735,7 +736,7 @@ class SettingsView(View):
                          ft.Text(t("tel_hint"), size=12, color=ft.Colors.ON_SURFACE_VARIANT), self.tel_last, self.tel_graphs),
                 # Messaging: how messages go out, who may connect, what is answered by itself; the message groups
                 # read (APRS 1.2 ch. 14); the message templates
-                _section(t("messaging_section"), ft.Icons.FORUM_OUTLINED, self.incoming, self.answer_queries,
+                _section(t("messaging_section"), ft.Icons.FORUM_OUTLINED, self.incoming, self.radiopost_show, self.answer_queries,
                          self.message_ascii,
                          ft.Text(t("message_ascii_hint"), size=12, color=ft.Colors.ON_SURFACE_VARIANT),
                          self.message_ids,
@@ -1814,6 +1815,7 @@ class SettingsView(View):
             "mic_e_status": "emergency" if self.sos.value else item["mic_e_status"],
             "beacon_is": self.beacon_is.value,
             "tracked_callsigns": self.tracked.value, "accept_incoming": self.incoming.value,
+            "radiopost_enabled": self.radiopost_show.value,
             "watch_on_air": bool(self.watch_on_air.value), "watch_near_km": self.watch_near.value or "0",
             "watch_direct": bool(self.watch_direct.value), "watch_silent_min": self.watch_silent.value or "0",
             "sos_alerts": bool(self.sos_alerts.value), "answer_queries": bool(self.answer_queries.value),

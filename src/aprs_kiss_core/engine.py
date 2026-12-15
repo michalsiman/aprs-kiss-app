@@ -283,8 +283,16 @@ class Engine:
         return bool(self.config.tak_enabled and self.config.configured and not self.bbs_mode and not self.kiss_mode)
 
     @property
+    def radiopost_gateway_mode(self) -> bool:
+        """RadioPost gateway on: like BBS SERVER, the app answers RadioPost calls on the gateway's SSID and does
+        nothing else (no APRS, beacon, terminal, chat) until it is switched off."""
+        return bool(self.config.radiopost_gateway and self.config.configured and not self.kiss_mode
+                    and not self.bbs_mode and not self.tak_mode)
+
+    @property
     def exclusive_mode(self) -> str:
-        return "kiss" if self.kiss_mode else "bbs" if self.bbs_mode else "tak" if self.tak_mode else ""
+        return ("kiss" if self.kiss_mode else "bbs" if self.bbs_mode else "tak" if self.tak_mode
+                else "radiopost" if self.radiopost_gateway_mode else "")
 
     def _not_in_bbs_mode(self) -> None:
         if self.kiss_mode:
@@ -293,11 +301,13 @@ class Engine:
             raise TransmitRefused("BBS SERVER is on: everything else is off")
         if self.tak_mode:
             raise TransmitRefused("TAK is on: everything else is off")
+        if self.radiopost_gateway_mode:
+            raise TransmitRefused("The RadioPost gateway is on: everything else is off")
 
     def _build(self, tx_enabled: bool) -> None:
         conf = self.config
         self.me = Address.parse(conf.callsign or "NOCALL")
-        bbs = bool((conf.bbs_enabled or conf.tak_enabled) and conf.configured) or self.kiss_mode  # an exclusive mode
+        bbs = bool(self.exclusive_mode)  # BBS SERVER, TAK, the KISS server or the RadioPost gateway
         self.accept_incoming = (conf.accept_incoming or conf.files_accept) and not bbs
         self.igate_rx = conf.igate_rx and not bbs
         self.igate_tx = conf.igate_tx and not bbs
@@ -720,11 +730,11 @@ class Engine:
         rp.gateway_error = ""
         if not (conf.radiopost_gateway and conf.configured):
             return
-        if self.exclusive_mode:
-            rp.gateway_error = "Off while an exclusive mode (BBS SERVER, TAK, KISS server) is on"
+        if not self.radiopost_gateway_mode:
+            rp.gateway_error = "Off while BBS SERVER, TAK or the KISS server is on"
             return
         call = Address(self.me.call, int(conf.radiopost_gateway_ssid))
-        if call == self.me or call == self.bbs_call:
+        if call == self.me:
             rp.gateway_error = f"The gateway needs an SSID of its own ({call})"
             return
         rp.start_gateway(call)
@@ -1170,6 +1180,13 @@ class Engine:
             if self.bbs_call and frame.destination == self.bbs_call and not frame.is_ui:
                 self._bbs_frame(frame, [Address(d.call, d.ssid) for d in reversed(frame.path)])
             return  # only the BBS listens; APRS, chat and the terminal are off
+        if self.radiopost_gateway_mode:
+            rp = self.radiopost
+            if rp is not None and rp.gateway_call is not None and frame.destination == rp.gateway_call \
+                    and not frame.is_ui:
+                rp.handle_gateway_frame(frame, [Address(d.call, d.ssid) for d in reversed(frame.path)],
+                                        self.station.tx_enabled)
+            return  # only the RadioPost gateway listens
         if self.tak_mode:
             if frame.is_ui and frame.destination.call == tak.DESTINATION:
                 self._tak_frame(frame)
@@ -1185,14 +1202,8 @@ class Engine:
             self._chat_frame(frame)
             self.station.handle_frame(raw)
             return
-        rp = self.radiopost
-        if rp is not None and not frame.is_ui:
-            if rp.gateway_call is not None and frame.destination == rp.gateway_call:
-                rp.handle_gateway_frame(frame, [Address(d.call, d.ssid) for d in reversed(frame.path)],
-                                        self.station.tx_enabled)
-                return
-            if rp.handle_call_frame(frame):
-                return
+        if self.radiopost is not None and not frame.is_ui and self.radiopost.handle_call_frame(frame):
+            return  # the gateway we are calling (RadioPost)
         if frame.destination != self.me:
             return
         key = str(frame.source)

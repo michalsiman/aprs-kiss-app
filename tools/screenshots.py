@@ -782,6 +782,62 @@ async def phone_new(lang, theme, only):
             await b.shot(out("phone-thursday", lang, theme))
 
 
+def radiopost_mail(root: Path, lang: str) -> None:
+    """RadioPost › the mailbox: an account on this device, two received (one unread), one waiting, one sent."""
+    sys.path.insert(0, str(ROOT / "src"))
+    from aprs_kiss_core.radiopost import message  # noqa: PLC0415
+    from aprs_kiss_core.radiopost.client import Received  # noqa: PLC0415
+    from aprs_kiss_core.radiopost.store import AccountFile, Mailbox  # noqa: PLC0415
+
+    cs = lang == "cs"
+    box = Mailbox(root)
+    a = AccountFile("ok1sim@radiopost.org", "OK1SIM")
+    a.new_key()
+    a.credential = "00"  # only shown, never used here
+    box.save_account(a)
+    now = int(time.time())
+    inbox = [("n1call@radiopost.org", "Shelter roster" if not cs else "Rozpis směn v úkrytu",
+              "Can you take the night shift on Saturday?" if not cs else "Vezmeš v sobotu noční směnu?", 3600),
+             ("n2call@radiopost.org", "Net tonight" if not cs else "Dnešní síť",
+              "Packet net at 20:00 on 144.800." if not cs else "Packetová síť ve 20:00 na 144,800.", 86400)]
+    for i, (frm, subj, body, ago) in enumerate(inbox):
+        m = message.Message.new(frm, [a.address], subj, body, date=now - ago)
+        can = m.canonical()
+        box.received(Received(m.id, 400 + i, message.air_form(can), can, m), "N1CALL-10")
+    box.mark_read(message.id_text(message.Message.new(inbox[1][0], [a.address], inbox[1][1], inbox[1][2],
+                                                       date=now - inbox[1][3]).id))
+    box.compose(message.Message.new(a.address, ["n3call@radiopost.org"], "Road report" if not cs else "Stav silnic",
+                                    "Route 20 is open." if not cs else "Silnice 20 je průjezdná.", date=now - 600))
+
+
+async def radiopost(lang, theme, only):
+    """RadioPost (shown only when asked by name): the mailbox, the account and the gateway dialogs."""
+    names = {"radiopost", "radiopost-gateway", "radiopost-call", "radiopost-gwmode"}
+    if not only & names:
+        return
+    run = Run(lang, theme, radiopost_enabled=True)
+    async with run as b:
+        radiopost_mail(run.data / "radiopost", lang)
+        await b.wait(4)
+        await b.click(52, RAIL["winlink"] + 65, 3)
+        if "radiopost" in only:
+            await b.shot(out("radiopost", lang, theme))
+        if "radiopost-gateway" in only:
+            await b.click(1264, 94, 3)
+            await b.shot(out("radiopost-gateway", lang, theme))
+            await b.key("Escape", 2)
+        if "radiopost-call" in only:
+            await b.click(1111, 94, 3)
+            await b.shot(out("radiopost-call", lang, theme))
+            await b.key("Escape", 2)
+    if "radiopost-gwmode" in only:  # the gateway on: like BBS SERVER, only RadioPost, the monitor and Settings
+        run = Run(lang, theme, radiopost_gateway=True)
+        async with run as b:
+            radiopost_mail(run.data / "radiopost", lang)
+            await b.wait(5)
+            await b.shot(out("radiopost-gwmode", lang, theme))
+
+
 async def main(only):
     langs = os.environ.get("SHOTS_LANG", "cs,en").split(",")  # e.g. SHOTS_LANG=cs SHOTS_THEME=dark: only those
     themes = os.environ.get("SHOTS_THEME", "dark,light").split(",")
@@ -791,6 +847,7 @@ async def main(only):
             await desktop(lang, theme, only)
             await phone(lang, theme, only)
             await phone_new(lang, theme, only)
+            await radiopost(lang, theme, only)
         if not only or "schemes" in only:
             await schemes(lang)
 

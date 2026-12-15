@@ -203,6 +203,7 @@ class Config:
     bbs_enabled: bool = False  # run the BBS server (its own SSID, below)
     bbs_ssid: int = 1  # the BBS answers on your callsign with this SSID
     bbs_list: str = ""  # saved BBSes and nodes for the terminal: JSON [{"call": ..., "path": ...}]
+    radiopost_enabled: bool = False  # the RadioPost screen (e-mail by packet radio) in the menu
     radiopost_gateway: bool = False  # answer RadioPost calls as a gateway (its own SSID, below; needs the Internet)
     radiopost_gateway_ssid: int = 10
     radiopost_gateways: str = ""  # RadioPost gateways to call: JSON [{"call": ..., "path": ...}], the last used first
