@@ -1,0 +1,35 @@
+# Flags pull requests that touch CI or AI-agent/editor configuration.
+# Such files can run code on a maintainer's machine or in CI with secrets
+# (e.g. SessionStart hooks in .claude/settings.json, folder-open tasks in
+# .vscode/tasks.json), so they need a careful, line-by-line review.
+# A red check here is not a verdict, just a reminder to look closely.
+name: Sensitive paths
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event.pull_request.user.login != github.repository_owner
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: List changed sensitive files
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          hits=$(git diff --name-only "$BASE...$HEAD" | grep -E \
+            '^\.github/|(^|/)\.(claude|gemini|cursor|vscode|idea|devcontainer)/|(^|/)(\.mcp\.json|CLAUDE\.md|AGENTS\.md|GEMINI\.md|\.cursorrules)$' || true)
+          if [ -n "$hits" ]; then
+            echo "::error::This pull request changes CI or agent/editor configuration. Review these files by hand before merging:"
+            echo "$hits" | sed 's/^/  /'
+            exit 1
+          fi
+          echo "No sensitive paths changed."
